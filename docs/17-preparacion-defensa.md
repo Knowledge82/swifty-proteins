@@ -659,6 +659,7 @@ Es mejor decirlo uno mismo que que lo descubra el evaluador. **Lo que se escribi
 | Cambio de pantalla entrelazado, cortina sobre el `SurfaceView`, carga silenciosa | Reglas probadas; el aspecto **en el móvil** sin ver |
 | Vídeo MP4 y comparación de dos moléculas (dos motores Filament) | Sin probar en el móvil |
 | Tema claro en el 3D, destello, SHARE con el nuevo panel | Sin probar en el móvil |
+| **Vídeo: pasar a segundo plano mientras graba** | **Limitación conocida, no corregida**: el MP4 parcial queda en `files/captures/` (unos MB, hasta desinstalar). Causa y arreglo en el documento 22, §7.1 |
 
 **Antes de la defensa:** pasar la lista de comprobación en el A33 (docs 25 §11, 26 §8, 27 §9). Lo que falle se arregla, y **lo que no se haya podido ver, no se enseña**: se muestra lo que se ha probado.
 
@@ -795,13 +796,13 @@ Contar fallos reales **suma**: demuestra que se probó de verdad. Los mejores, c
 | Una prueba falló en una máquina (`theScanlinesFollowThePulse`) | Una constante se había cambiado a mano y la prueba la vigilaba | El efecto se reemplazó; consejo: `git stash` antes de `git pull` | Las pruebas **hacen su trabajo**: avisaron del cambio |
 | El **cambio de pantalla** se rechazó seis veces en el móvil | Una animación que en un GIF a cámara lenta se ve bien **no se siente igual a velocidad real** | Se probaron 6 versiones hasta quedarse con el **entrelazado** (200 ms), documentado con GIF | Probar **en el dispositivo**; el GIF solo enseña la forma |
 | Un color del código no coincidía con el de la explicación | `Color(0xFF2E6B3E)` en Compose frente a `#1E4A2A` en CSS: son **dos formatos** del mismo tipo de dato (`0xFF` + RGB frente a `#RRGGBB`) | Se aclaró; olvidar el `FF` deja el color **transparente** | Los detalles de formato muerden |
-| Un vídeo grabado y la app pasa a segundo plano | SceneView para y conserva el MP4 a medias; nuestro código lo trataba como fallo pero **no lo borraba** | **Pendiente de arreglar** (limpiar `captures/` antes de cada grabación y borrar el fichero en el fallo) | Todo almacenamiento que crece necesita un límite |
+| Un vídeo grabado y la app pasa a segundo plano | SceneView (v4.69.4, leído en su código) para la grabación en `ON_STOP` y **conserva** el MP4 a medias; nuestro `stopRecording()` posterior devuelve `null`, se muestra el error y **no se borra** el fichero (ni siquiera se guardó su ruta) | **Limitación conocida, no corregida** (D97): ocupa unos MB en la carpeta privada hasta desinstalar. Arreglo descrito en el doc 22, §7.1 (guardar el `File` y borrarlo en `finally`; barrer `captures/` antes de grabar) | Todo almacenamiento que crece necesita un límite, y **guardar la ruta de lo que se crea** para poder borrarlo |
 
 ## P3.5 Preguntas de visión
 
 | Pregunta | Respuesta (verdadera) |
 |----------|----------------------|
-| **¿Qué os falta?** | Ver en el A33 lo recién añadido (vídeo, comparación, transiciones, tema claro en 3D) y compilar la *release* con Gradle (P2.11). Y el arreglo de la carpeta `captures` |
+| **¿Qué os falta?** | Ver en el A33 lo recién añadido (vídeo, comparación, transiciones, tema claro en 3D) y compilar la *release* con Gradle (P2.11). Y la limitación conocida de la carpeta `captures` (MP4 a medias si la app pasa a segundo plano grabando; descrita y con arreglo en el doc 22, §7.1; no corregida a propósito) |
 | **¿Qué haríais distinto?** | Medir antes en el móvil lo que depende del móvil (animaciones) en vez de en GIF; probar la *release* antes y no al final; limitar desde el principio todo almacén que crece |
 | **¿Es seguro para producción?** | Para un visor de ligandos con cuentas locales, sí: hash resistente, fichero cifrado, Keystore y bloqueo. Para algo con datos sensibles reales haría falta: recuperación de cuenta, auditoría externa y cuentas en un servidor. **Se dice qué falta** |
 | **¿Cómo escala a más ligandos?** | La lista es perezosa (`LazyColumn`), la caché tiene tope de 20 MB y la escena tiene nivel de detalle y montaje por lotes. Con 10× más ligandos, la lista aguanta; lo caro es el 3D de moléculas enormes (proteínas), que pediría **una sola malla** (el plan B de D23) |

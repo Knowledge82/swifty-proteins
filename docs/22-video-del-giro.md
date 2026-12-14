@@ -10,7 +10,7 @@
 4. [La pantalla mientras graba](#4-la-pantalla-mientras-graba)
 5. [El rótulo dentro del vídeo](#5-el-rótulo-dentro-del-vídeo)
 6. [Compartir o guardar en la galería](#6-compartir-o-guardar-en-la-galería)
-7. [Errores y cancelación](#7-errores-y-cancelación)
+7. [Errores y cancelación](#7-errores-y-cancelación) · [7.1 Limitación conocida: el MP4 a medias](#71-limitación-conocida-el-mp4-a-medias)
 8. [Cómo probarlo en el móvil](#8-cómo-probarlo-en-el-móvil)
 9. [Pruebas y mutación](#9-pruebas-y-mutación)
 10. [Trampas](#10-trampas)
@@ -83,10 +83,88 @@ La misma banda que las imágenes («Swifty Proteins · ATP · C10H16N5O13P3 · 4
 |------|-------------------|
 | El codificador no arranca (tamaño no admitido, lo que sea) | «The video could not be recorded on this phone.» |
 | Cancel o Atrás durante la grabación | «Recording cancelled.»; el fichero a medias se **borra** |
-| La app pasa a segundo plano | El grabador se para solo; al volver, el giro termina y no hay fichero: el mismo mensaje de error |
+| La app pasa a segundo plano | El grabador se para solo y **conserva** el MP4 hasta ese instante; al volver, el giro termina y sale «The video could not be recorded on this phone.». **El MP4 parcial se queda en el teléfono** (ver §7.1: limitación conocida, no corregida) |
 | No se puede escribir en la galería | «The file could not be saved on the phone.» |
 
 Atrás durante la grabación **cancela** y no sale de la pantalla: su `BackHandler` se registra después del de la pantalla, y gana.
+
+## 7.1 Limitación conocida: el MP4 a medias
+
+> **Estado: conocida, documentada y **no corregida**.** El repositorio de estudio está cerrado y se prefiere no tocar el código ya entregado; esta sección describe el problema con exactitud y deja el arreglo listo para aplicar. Ver D97.
+
+### Qué pasa
+
+Si la app pasa a **segundo plano mientras se graba** (Home, otra app, pantalla apagada, la hoja del sistema), el MP4 **parcial** (de 0 a menos de 6 s) **se queda en el teléfono para siempre**: ni el usuario lo ve (no está en la galería) ni la app lo vuelve a tocar.
+
+### Por qué pasa (con la prueba en el código de la biblioteca)
+
+Leído en el código de SceneView **en la versión que usamos** (etiqueta `v4.69.4`, `capture/SceneRecorder.kt`):
+
+1. `rememberSceneRecorder()` registra un observador del ciclo de vida: cuando llega **`ON_STOP`** llama a `stopRecording()` por su cuenta («the scene stops rendering there, and an encoder fed no frames for that long produces a frozen or unplayable video»).
+2. `stopRecording()` → `finish()` **cierra el fichero y lo conserva** (solo lo borra si el codificador no produjo nada). Deja `active = null`.
+3. Sin ruta propia, el fichero va a `getExternalFilesDir(null)/captures/` (o `filesDir/captures/` si no hay almacenamiento externo), con nombre `scene_<fecha>_<hora>.mp4`.
+
+Y en **nuestro** código (`ui/MoleculeScreen.kt`, `startVideo`):
+
+```kotlin
+if (!recorder.startRecording(recorder.newCaptureFile("mp4"), settings)) { … }   // el File no se guarda en ninguna variable
+turning = true
+done.await()                                                                    // espera a que termine el giro
+val recording = recorder.stopRecording() ?: throw CaptureException(VIDEO_FAILED, …)   // ← ya no hay grabación activa: null
+…
+} catch (e: CancellationException) {
+    recorder.stopRecording()?.file?.delete()      // solo aquí se borra, y solo si todavía está grabando
+```
+
+La biblioteca **ya** paró y cerró la grabación en `ON_STOP`. Cuando nuestro código llama a `stopRecording()`, no hay nada activo y devuelve `null`: se muestra el error, pero **no se borra nada**, porque ni siquiera guardamos qué fichero era. Tampoco ayuda la ruta de cancelación: por el mismo motivo, `stopRecording()` devuelve `null` y no hay `file` que borrar.
+
+### Alcance real (sin exagerar)
+
+| Pregunta | Respuesta |
+|----------|-----------|
+| ¿Cuándo ocurre? | Solo si se sale de la app **durante los ~6 s** de grabación. Poco habitual |
+| ¿Cuánto ocupa cada caso? | Un MP4 parcial de hasta 6 s con el tamaño de la pantalla. **No medido**: se estimaron unos pocos MB |
+| ¿Se acumula? | Sí, un fichero por cada caso; **nada limpia la carpeta** |
+| ¿Dónde está? | `Android/data/dev.knowledge82.swiftyproteins/files/captures/`. Carpeta propia de la app: en Android 10 o anterior **otras apps con permiso de almacenamiento pueden leerla**, y desde un ordenador por USB se puede ver (no se ha comprobado en el A33 qué ve cada versión) |
+| ¿Qué contiene? | Un giro de una molécula con su rótulo: nada sensible |
+| ¿Cuándo desaparece? | Al **desinstalar** o con «Borrar datos» |
+| ¿Afecta a lo que ve el usuario? | No: ni a la galería ni a «compartir». Solo a espacio |
+
+Es una **fuga de espacio de baja gravedad**, no un fallo de seguridad ni de funcionamiento. Por eso se documenta y no se corrige a última hora.
+
+### Cómo reproducirlo
+
+1. SHARE → **Share video** y, **en cuanto salga «● REC»**, pulsar **Home**.
+2. Volver a la app (pedirá el login).
+3. Desde el ordenador: `adb shell ls -l /sdcard/Android/data/dev.knowledge82.swiftyproteins/files/captures/` → aparece un `scene_….mp4` que **no** debería estar.
+
+### Cómo se corregiría (no aplicado)
+
+| Opción | Qué hace | Ventajas | Inconvenientes |
+|--------|----------|----------|----------------|
+| **A. Guardar el `File` y borrarlo siempre en `finally`** | `val target = recorder.newCaptureFile("mp4")`; en el `finally` de `startVideo`: `target.delete()` | Cubre **todos** los caminos (éxito, error, cancelación, segundo plano). Idempotente: si ya se borró, no hace nada. Cuatro líneas | No limpia lo que ya quedó de versiones anteriores ni de un cierre brusco de la app |
+| **B. Barrer `captures/` antes de cada grabación** | Borrar todo lo que haya en la carpeta antes de `startRecording` | Limpia también lo viejo; una sola línea de intención | Si algún día hubiera dos grabaciones a la vez, borraría la otra (hoy es imposible: la pantalla graba de una en una) |
+| **C. Usar una ruta propia en `cacheDir`** | `File(context.cacheDir, "captures/….mp4")` en vez de la carpeta de la biblioteca | Android puede vaciar `cacheDir` si falta espacio; no queda en `Android/data` visible por USB | **No elimina la fuga**, solo la hace menos permanente. Mejor combinada con A |
+| **D. Reaccionar a `ON_STOP` nosotros** | Un observador que cancele el vídeo y borre | Cambia el comportamiento (se cancela al salir, en vez de ofrecer un error al volver) | Más código para un caso raro; duplica lo que la biblioteca ya hace |
+
+**Recomendación:** **A + B** (guardar el fichero y borrarlo siempre; barrer la carpeta antes de grabar). Esquema:
+
+```kotlin
+val target = recorder.newCaptureFile("mp4")
+target.parentFile?.listFiles()?.forEach { it.delete() }     // B: restos de grabaciones anteriores
+try {
+    …                                                       // igual que ahora, pasando `target` a startRecording
+} finally {
+    target.delete()                                         // A: lo que fuera, aquí no queda
+    …
+}
+```
+
+**Prueba que haría falta:** la decisión de «qué ficheros barrer» es lógica pura y se prueba en la JVM con una carpeta temporal (`TemporaryFolder` de JUnit): crear tres ficheros, llamar a la función y comprobar que la carpeta queda vacía y que las **subcarpetas o ficheros ajenos** no se tocan. Lo que **no** se puede probar en la JVM es el caso real (el segundo plano durante la grabación): se comprueba en el móvil con los pasos de arriba y mirando `captures/` con `adb`.
+
+### Qué decir en la defensa
+
+«Conocemos una limitación: si la app pasa a segundo plano mientras se graba el vídeo, SceneView para y conserva el MP4 a medias y nuestro código no lo borra, así que ocupa unos MB en la carpeta privada de la app hasta desinstalar. Lo vimos leyendo el código de la biblioteca; es de baja gravedad y el arreglo son cuatro líneas (guardar el fichero y borrarlo siempre en un `finally`), pero se dejó documentado y sin aplicar.»
 
 ## 8. Cómo probarlo en el móvil
 
@@ -97,6 +175,7 @@ Atrás durante la grabación **cancela** y no sale de la pantalla: su `BackHandl
 5. Con **LABELS** activas: las letras siguen mirando a la cámara mientras gira.
 6. 15P en espacio lleno: ¿la vuelta va fluida a 30 fps en el vídeo?
 7. Después de grabar, el contador de FPS vuelve a **IDLE**.
+8. **Limitación conocida (§7.1):** grabar y pulsar **Home** durante los 6 s; después `adb shell ls -l /sdcard/Android/data/dev.knowledge82.swiftyproteins/files/captures/`. Hoy **queda** un MP4; si algún día se aplica el arreglo, debe quedar **vacía**.
 
 ## 9. Pruebas y mutación
 
@@ -119,6 +198,7 @@ Atrás durante la grabación **cancela** y no sale de la pantalla: su `BackHandl
 5. **Empezar a grabar en el mismo instante** en que cambia la pantalla: el vídeo arranca con un salto.
 6. **Una función local usada antes de declararla**: no compila (ocurrió aquí: `select`).
 7. **Ocho entradas en un diálogo**: en horizontal no caben; ahora se desplazan.
+8. **Dar por hecho que «parar» borra**: la biblioteca, al pararse sola por `ON_STOP`, **conserva** el fichero; nuestro `stopRecording()` posterior devuelve `null` y ya no sabemos cuál era (§7.1). Moraleja: **guardar siempre la ruta de lo que se crea** y limpiar en un `finally`.
 
 ## 11. Alternativas
 
@@ -136,6 +216,7 @@ Atrás durante la grabación **cancela** y no sale de la pantalla: su `BackHandl
 | # | Decisión | Estado | Motivo |
 |---|----------|--------|--------|
 | D83 | **Vídeo** con el `SceneRecorder` de SceneView: **una vuelta de 6 s a 30 fps**, la molécula gira en un nodo (no la cámara), rótulo dentro del fotograma, paneles fuera y cámara a pantalla completa; compartir como `video/mp4` o a **Movies/Swifty Proteins** | Decidida (sin probar en el móvil) | VII.5 «vídeo» |
+| D97 | **El MP4 parcial al pasar a segundo plano durante la grabación se documenta y no se corrige** (§7.1): el repositorio de estudio está cerrado y la gravedad es baja (espacio, no seguridad ni funcionamiento) | Decidida (limitación conocida) | Se prefiere no tocar código entregado; el arreglo (guardar el `File` y borrarlo en `finally`, más barrer la carpeta antes de grabar) queda descrito y es de pocas líneas |
 
 ## 13. Qué recordar
 
@@ -144,3 +225,4 @@ Atrás durante la grabación **cancela** y no sale de la pantalla: su `BackHandl
 - Un nodo que gira **pide sus propios fotogramas**: la escena «a demanda» sigue siendo a demanda.
 - Una pantalla que cambia **necesita un momento** antes de grabarla.
 - **Cancelar** también es un camino: hay que borrar lo que quede a medias.
+- **Salir de la app** también lo es, y ahí falla: la biblioteca conserva el fichero y no lo borramos (§7.1). Guardar la ruta de lo que se crea y limpiar en un `finally`.

@@ -140,6 +140,7 @@ Los detalles del enunciado, qué es obligatorio y qué es bonus están en
 | D94 | **Firma de la release** con una clave propia leída de `keystore.properties` (ignorado), la clave fuera del repositorio; sin el fichero, release sin firmar | Decidida (sin compilar con Gradle aquí) | Documento 27. |
 | D95 | **R8 apagado** también en release | Decidida | Filament y SceneView: JNI y reflexión. Documento 27. |
 | D96 | **Diagnóstico de fotogramas solo en *debug*** (`FLAG_DEBUGGABLE`); el contador de FPS se queda | Decidida | Documento 27. |
+| D97 | **El MP4 parcial** que queda si la app pasa a segundo plano durante la grabación del vídeo **se documenta y no se corrige** (limitación conocida, baja gravedad; arreglo descrito) | Decidida (limitación conocida) | El repositorio de estudio está cerrado. Documento 22, §7.1. |
 
 ---
 
